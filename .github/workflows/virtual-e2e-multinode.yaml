@@ -1,0 +1,54 @@
+name: Virtual E2E (Multi-Node)
+
+# This workflow takes too long to run on every PR/push, so it is
+# manual-only: trigger it from the Actions tab when needed.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: virtual-e2e-multinode-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  virtual-e2e-multinode:
+    name: Virtual E2E Multi-Node (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [standalone, multus]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup virtual E2E host
+        uses: ./.github/actions/setup-virtual-e2e-host
+
+      - name: Deploy multi-node virtual cluster and DRA driver
+        uses: ./.github/actions/deploy-virtual-cluster
+        with:
+          driver-mode: ${{ matrix.mode }}
+
+      - name: Run workload e2e tests
+        uses: ./.github/actions/run-e2e-workloads
+        with:
+          # resource-policies targets dra-ctlplane-0, which has no SR-IOV on multi-node.
+          e2e-label-filter: "!ResourcePolicy && !Alignment"
+
+      - name: Collect logs on failure
+        if: failure()
+        uses: ./.github/actions/collect-virtual-e2e-logs
+        with:
+          test-report-path: test-reports/multinode-${{ matrix.mode }}
+          sriov-vms: dra-ctlplane-0,dra-worker-0,dra-worker-1
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: ./.github/actions/upload-e2e-reports
+        with:
+          artifact-name: test-reports-multinode-${{ matrix.mode }}
+          report-path: test-reports/multinode-${{ matrix.mode }}/
