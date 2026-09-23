@@ -9,10 +9,13 @@ import (
 	"github.com/k8snetworkplumbingwg/dra-driver-sriov/test/e2e/framework"
 )
 
-var _ = Describe("demo/resource-alignment", Label(framework.LabelAlignment), Serial, Ordered, func() {
+var _ = Describe("demo/resource-alignment", Label(framework.LabelStandalone, framework.LabelAlignment), Serial, Ordered, func() {
 	const (
-		ns      = "vf-test5"
-		podName = "pod0"
+		ns               = "vf-test5"
+		podName          = "pod0"
+		podClaim         = "vf"
+		vfDeviceRequest  = "vf"
+		gpuDeviceRequest = "gpu"
 	)
 
 	AfterEach(func() {
@@ -25,6 +28,7 @@ var _ = Describe("demo/resource-alignment", Label(framework.LabelAlignment), Ser
 	})
 
 	It("schedules a pod with PCIe root alignment constraints", func() {
+		clients.SkipUnlessStandalone(ctx)
 		clients.SkipUnlessAlignment(ctx)
 
 		path, err := framework.DemoPath("resource-alignment", "resource-alignment.yaml")
@@ -35,6 +39,12 @@ var _ = Describe("demo/resource-alignment", Label(framework.LabelAlignment), Ser
 		Expect(err).NotTo(HaveOccurred())
 
 		By("waiting for pod Ready")
-		clients.WaitForPodReady(ctx, ns, podName)
+		pod := clients.WaitForPodReady(ctx, ns, podName)
+
+		claimName := framework.ResourceClaimNameForPodClaim(pod, podClaim)
+		Expect(claimName).NotTo(BeEmpty(), "pod %s has no ResourceClaim for %s", podName, podClaim)
+
+		By("checking VF and GPU share pcieRoot via ResourceSlice attributes")
+		clients.ExpectResourceClaimRequestsSharePCIeRoot(ctx, ns, claimName, vfDeviceRequest, gpuDeviceRequest)
 	})
 })
