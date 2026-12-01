@@ -113,6 +113,13 @@ func newCmd() *cli.Command {
 			Destination: &flagsOptions.ConfigurationMode,
 			Sources:     cli.EnvVars("CONFIGURATION_MODE"),
 		},
+		&cli.DurationFlag{
+			Name:        "prepare-status-timeout",
+			Usage:       "Time limit for the ResourceClaim status updates of one prepare request, for example 10s. Time spent preparing the devices is not counted.",
+			Value:       consts.DefaultPrepareStatusTimeout,
+			Destination: &flagsOptions.PrepareStatusTimeout,
+			Sources:     cli.EnvVars("PREPARE_STATUS_TIMEOUT"),
+		},
 	}
 	cliFlags = append(cliFlags, flagsOptions.KubeClientConfig.Flags()...)
 	cliFlags = append(cliFlags, flagsOptions.LoggingConfig.Flags()...)
@@ -126,6 +133,9 @@ func newCmd() *cli.Command {
 		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
 			if cmd.Args().Len() > 0 {
 				return ctx, fmt.Errorf("arguments not supported: %v", cmd.Args().Slice())
+			}
+			if flagsOptions.PrepareStatusTimeout <= 0 {
+				return ctx, fmt.Errorf("prepare-status-timeout must be positive, got %v", flagsOptions.PrepareStatusTimeout)
 			}
 			return ctx, flagsOptions.LoggingConfig.Apply()
 		},
