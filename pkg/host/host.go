@@ -506,7 +506,8 @@ func (h *Host) GetNumaNode(pciAddress string) (string, error) {
 // The PCIe Root Complex is returned in the format "pci<domain>:<bus>" (e.g., "pci0000:00").
 // This is used to identify devices that share the same PCIe Root Complex for resource alignment.
 func (h *Host) GetPCIeRoot(pciAddress string) (string, error) {
-	attr, err := deviceattribute.GetPCIeRootAttributeByPCIBusID(pciAddress)
+	sysfsRoot := buildSysPath(deviceattribute.SysfsRoot)
+	attr, err := deviceattribute.GetPCIeRootAttributeByPCIBusID(pciAddress, deviceattribute.WithFSFromRoot(sysfsRoot))
 	if err != nil {
 		return "", fmt.Errorf("failed to get PCIe root for %s: %w", pciAddress, err)
 	}
