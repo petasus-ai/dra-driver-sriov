@@ -554,13 +554,13 @@ func (s *Manager) UpdatePolicyDevices(ctx context.Context, policyDevices map[str
 
 	changesMade := false
 
-	// Clear policy attributes from devices no longer in the policy set
+	// Withdraw devices no longer in the policy set. This always changes what is
+	// advertised, even when the policy set no attributes on the device.
 	for deviceName := range s.policyAttrKeys {
 		if _, stillMatched := policyDevices[deviceName]; !stillMatched {
-			if s.clearPolicyAttributes(deviceName) {
-				changesMade = true
-				logger.V(3).Info("Cleared policy attributes for unadvertised device", "deviceName", deviceName)
-			}
+			s.clearPolicyAttributes(deviceName)
+			changesMade = true
+			logger.V(3).Info("Cleared policy attributes for unadvertised device", "deviceName", deviceName)
 		}
 	}
 
@@ -640,26 +640,15 @@ func (s *Manager) UpdatePolicyDevices(ctx context.Context, policyDevices map[str
 	return nil
 }
 
-// clearPolicyAttributes removes all policy-set attributes from a device.
-func (s *Manager) clearPolicyAttributes(deviceName string) bool {
-	oldKeys, ok := s.policyAttrKeys[deviceName]
-	if !ok || len(oldKeys) == 0 {
-		delete(s.policyAttrKeys, deviceName)
-		return false
+// clearPolicyAttributes removes all policy-set attributes from a device and
+// drops it from the advertised set.
+func (s *Manager) clearPolicyAttributes(deviceName string) {
+	if device, exists := s.allocatable[deviceName]; exists {
+		for key := range s.policyAttrKeys[deviceName] {
+			delete(device.Attributes, key)
+		}
 	}
-
-	device, exists := s.allocatable[deviceName]
-	if !exists {
-		delete(s.policyAttrKeys, deviceName)
-		return false
-	}
-
-	for key := range oldKeys {
-		delete(device.Attributes, key)
-	}
-	s.allocatable[deviceName] = device
 	delete(s.policyAttrKeys, deviceName)
-	return true
 }
 
 func deviceAttributeEqual(a, b resourceapi.DeviceAttribute) bool {

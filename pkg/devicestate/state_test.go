@@ -1172,6 +1172,35 @@ var _ = Describe("Manager", Serial, func() {
 			Expect(exists).To(BeTrue())
 		})
 
+		It("republishes when a device without policy attributes is removed from map", func() {
+			republished := 0
+			s := &Manager{
+				allocatable: map[string]resourceapi.Device{
+					"devA": {Attributes: map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+						consts.AttributeVendorID: {StringValue: ptr.To("8086")},
+					}},
+				},
+				// Advertised by a policy that selects no DeviceAttributes.
+				policyAttrKeys: map[string]map[resourceapi.QualifiedName]bool{
+					"devA": {},
+				},
+				republishCallback: func(context.Context) error {
+					republished++
+					return nil
+				},
+			}
+			noDevices := map[string]map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{}
+
+			Expect(s.UpdatePolicyDevices(context.Background(), noDevices)).To(Succeed())
+			Expect(s.GetAdvertisedDevices()).To(BeEmpty())
+			Expect(republished).To(Equal(1))
+			Expect(s.allocatable["devA"].Attributes).To(HaveKey(resourceapi.QualifiedName(consts.AttributeVendorID)))
+
+			// Nothing left to withdraw, so the next sync must not publish again.
+			Expect(s.UpdatePolicyDevices(context.Background(), noDevices)).To(Succeed())
+			Expect(republished).To(Equal(1))
+		})
+
 		It("GetAdvertisedDevices returns only advertised devices", func() {
 			s := &Manager{
 				allocatable: map[string]resourceapi.Device{
