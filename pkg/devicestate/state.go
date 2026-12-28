@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 
 	resourceapi "k8s.io/api/resource/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
@@ -29,6 +31,10 @@ import (
 
 // Manager tracks discovered SR-IOV devices and manages claim prepare/unprepare lifecycle.
 type Manager struct {
+	// devicesMu protects allocatable, policyAttrKeys and republishCallback. The
+	// Attributes map of a device is never changed once it is in allocatable, only
+	// replaced, so a device can still be read after the lock is released.
+	devicesMu              sync.RWMutex
 	k8sClient              flags.ClientSets
 	cdi                    *cdi.Handler
 	deviceInfoStore        DeviceInfoStore
@@ -84,7 +90,9 @@ func NewManager(config *drasriovtypes.Config, cdi *cdi.Handler, deviceInfoStore 
 
 // GetAllocatableDevices returns the allocatable devices
 func (s *Manager) GetAllocatableDevices() drasriovtypes.AllocatableDevices {
-	return s.allocatable
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
+	return maps.Clone(s.allocatable)
 }
 
 // normalizeConfigurationMode validates the configured mode and applies defaulting.
@@ -103,6 +111,8 @@ func normalizeConfigurationMode(mode string) (string, error) {
 
 // GetAllocatableDeviceByName returns a discovered allocatable device and whether it exists.
 func (s *Manager) GetAllocatableDeviceByName(deviceName string) (resourceapi.Device, bool) {
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
 	device, exists := s.allocatable[deviceName]
 	return device, exists
 }
@@ -204,7 +214,7 @@ func (s *Manager) prepareDevices(ctx context.Context, ifNameIndex *int,
 func (s *Manager) applyConfigOnDevice(ctx context.Context, ifNameIndex *int, claim *resourceapi.ResourceClaim, config *configapi.VfConfig, result *resourceapi.DeviceRequestAllocationResult) (*drasriovtypes.PreparedDevice, error) {
 	logger := klog.FromContext(ctx).WithName("applyConfigOnDevice")
 	logger.V(3).Info("Applying config on device", "config", config, "result", result)
-	deviceInfo, exist := s.allocatable[result.Device]
+	deviceInfo, exist := s.GetAllocatableDeviceByName(result.Device)
 	if !exist {
 		return nil, fmt.Errorf("device %s not found in allocatable devices", result.Device)
 	}
@@ -535,6 +545,8 @@ func (s *Manager) unprepareDevices(preparedDevices drasriovtypes.PreparedDevices
 
 // GetAdvertisedDevices returns only devices that are matched by a policy.
 func (s *Manager) GetAdvertisedDevices() drasriovtypes.AllocatableDevices {
+	s.devicesMu.RLock()
+	defer s.devicesMu.RUnlock()
 	result := make(drasriovtypes.AllocatableDevices, len(s.policyAttrKeys))
 	for name := range s.policyAttrKeys {
 		if device, exists := s.allocatable[name]; exists {
@@ -552,6 +564,7 @@ func (s *Manager) UpdatePolicyDevices(ctx context.Context, policyDevices map[str
 	logger := klog.FromContext(ctx).WithName("UpdatePolicyDevices")
 	logger.V(2).Info("Updating policy devices", "policyDeviceCount", len(policyDevices))
 
+	s.devicesMu.Lock()
 	changesMade := false
 
 	// Withdraw devices no longer in the policy set. This always changes what is
@@ -585,6 +598,8 @@ func (s *Manager) UpdatePolicyDevices(ctx context.Context, policyDevices map[str
 			continue
 		}
 
+		// Readers may still hold the previous map.
+		device.Attributes = maps.Clone(device.Attributes)
 		if device.Attributes == nil {
 			device.Attributes = make(map[resourceapi.QualifiedName]resourceapi.DeviceAttribute)
 		}
@@ -624,14 +639,19 @@ func (s *Manager) UpdatePolicyDevices(ctx context.Context, policyDevices map[str
 		s.policyAttrKeys[deviceName] = newKeys
 	}
 
+	total, advertised := len(s.allocatable), len(s.policyAttrKeys)
+	callback := s.republishCallback
+	// The callback reads the devices back, so it must run without the lock.
+	s.devicesMu.Unlock()
+
 	if !changesMade {
 		logger.V(2).Info("No changes to policy devices")
 		return nil
 	}
 
-	logger.Info("Policy devices updated", "totalDevices", len(s.allocatable), "advertisedDevices", len(s.policyAttrKeys))
-	if s.republishCallback != nil {
-		if err := s.republishCallback(ctx); err != nil {
+	logger.Info("Policy devices updated", "totalDevices", total, "advertisedDevices", advertised)
+	if callback != nil {
+		if err := callback(ctx); err != nil {
 			logger.Error(err, "Failed to republish resources after policy update")
 			return fmt.Errorf("failed to republish resources: %w", err)
 		}
@@ -641,12 +661,14 @@ func (s *Manager) UpdatePolicyDevices(ctx context.Context, policyDevices map[str
 }
 
 // clearPolicyAttributes removes all policy-set attributes from a device and
-// drops it from the advertised set.
+// drops it from the advertised set. The caller must hold devicesMu.
 func (s *Manager) clearPolicyAttributes(deviceName string) {
 	if device, exists := s.allocatable[deviceName]; exists {
+		device.Attributes = maps.Clone(device.Attributes)
 		for key := range s.policyAttrKeys[deviceName] {
 			delete(device.Attributes, key)
 		}
+		s.allocatable[deviceName] = device
 	}
 	delete(s.policyAttrKeys, deviceName)
 }
@@ -684,5 +706,7 @@ func buildMetadataAttributes(attrs map[resourceapi.QualifiedName]resourceapi.Dev
 
 // SetRepublishCallback sets the callback function to trigger resource republishing
 func (s *Manager) SetRepublishCallback(callback func(context.Context) error) {
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
 	s.republishCallback = callback
 }

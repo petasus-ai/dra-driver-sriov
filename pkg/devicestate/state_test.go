@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -1199,6 +1200,83 @@ var _ = Describe("Manager", Serial, func() {
 			// Nothing left to withdraw, so the next sync must not publish again.
 			Expect(s.UpdatePolicyDevices(context.Background(), noDevices)).To(Succeed())
 			Expect(republished).To(Equal(1))
+		})
+
+		It("can run while other goroutines read the devices", func() {
+			const rounds = 200
+			s := &Manager{
+				allocatable: map[string]resourceapi.Device{
+					"devA": {Attributes: map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+						consts.AttributeVendorID: {StringValue: ptr.To("8086")},
+					}},
+				},
+			}
+			s.SetRepublishCallback(func(context.Context) error {
+				// Publishing reads the devices back, as the driver does, so the
+				// callback must not run with the lock held.
+				for _, device := range s.GetAdvertisedDevices() {
+					_ = cloneDeviceAttributes(device.Attributes)
+				}
+				return nil
+			})
+
+			var wg sync.WaitGroup
+			read := func(f func()) {
+				wg.Go(func() {
+					for range rounds {
+						f()
+					}
+				})
+			}
+			// Prepare looks a device up by name and copies its attributes.
+			read(func() {
+				device, exists := s.GetAllocatableDeviceByName("devA")
+				if exists {
+					_ = cloneDeviceAttributes(device.Attributes)
+				}
+			})
+			// The policy controller matches filters against all of them.
+			read(func() {
+				for _, device := range s.GetAllocatableDevices() {
+					_ = cloneDeviceAttributes(device.Attributes)
+				}
+			})
+
+			withName := map[string]map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+				"devA": {consts.AttributeResourceName: {StringValue: ptr.To("vendor.com/resA")}},
+			}
+			for range rounds {
+				Expect(s.UpdatePolicyDevices(context.Background(), withName)).To(Succeed())
+				Expect(s.UpdatePolicyDevices(context.Background(), nil)).To(Succeed())
+			}
+			wg.Wait()
+		})
+
+		It("does not change a device that was already handed out", func() {
+			s := &Manager{
+				allocatable: map[string]resourceapi.Device{
+					"devA": {Attributes: map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+						consts.AttributeVendorID: {StringValue: ptr.To("8086")},
+					}},
+				},
+			}
+			resourceName := resourceapi.QualifiedName(consts.AttributeResourceName)
+			withName := map[string]map[resourceapi.QualifiedName]resourceapi.DeviceAttribute{
+				"devA": {resourceName: {StringValue: ptr.To("vendor.com/resA")}},
+			}
+
+			before, _ := s.GetAllocatableDeviceByName("devA")
+			Expect(s.UpdatePolicyDevices(context.Background(), withName)).To(Succeed())
+			Expect(before.Attributes).ToNot(HaveKey(resourceName))
+
+			named, _ := s.GetAllocatableDeviceByName("devA")
+			Expect(named.Attributes).To(HaveKey(resourceName))
+			Expect(s.UpdatePolicyDevices(context.Background(), nil)).To(Succeed())
+			Expect(named.Attributes).To(HaveKey(resourceName))
+
+			after, _ := s.GetAllocatableDeviceByName("devA")
+			Expect(after.Attributes).ToNot(HaveKey(resourceName))
+			Expect(after.Attributes).To(HaveKey(resourceapi.QualifiedName(consts.AttributeVendorID)))
 		})
 
 		It("GetAdvertisedDevices returns only advertised devices", func() {
