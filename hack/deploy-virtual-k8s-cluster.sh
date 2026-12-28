@@ -550,7 +550,9 @@ deploy_dra_driver() {
   "${root}/bin/helm" upgrade -i dra-driver-sriov deployments/helm/dra-driver-sriov/ \
     --namespace dra-driver-sriov --create-namespace \
     --set "kubeletPlugin.configurationMode=${DRA_DRIVER_MODE}" \
-    --set "image.repository=${SRIOV_DRIVER_IMAGE}"
+    --set "image.repository=${SRIOV_DRIVER_IMAGE}" \
+    --set image.tag=latest \
+    --set image.pullPolicy=Always
 }
 
 wait_for_dra_driver_daemonset() {
