@@ -10,7 +10,7 @@ require (
 	github.com/jaypipes/pcidb v1.1.1
 	github.com/k8snetworkplumbingwg/network-attachment-definition-client v1.7.7
 	github.com/k8snetworkplumbingwg/sriovnet v1.3.0
-	github.com/onsi/ginkgo/v2 v2.40.2
+	github.com/onsi/ginkgo/v2 v2.40.3
 	github.com/onsi/gomega v1.47.4
 	github.com/spf13/pflag v1.1.0
 	github.com/urfave/cli/v3 v3.16.3
