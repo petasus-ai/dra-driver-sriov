@@ -13,7 +13,7 @@ require (
 	github.com/onsi/ginkgo/v2 v2.40.4
 	github.com/onsi/gomega v1.47.6
 	github.com/spf13/pflag v1.1.0
-	github.com/urfave/cli/v3 v3.17.0
+	github.com/urfave/cli/v3 v3.17.1
 	github.com/vishvananda/netlink v1.3.2-0.20260831221819-dcee5577542a
 	go.uber.org/mock v0.6.0
 	google.golang.org/grpc v1.86.0
