@@ -25,7 +25,7 @@ require (
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kubelet v0.37.3
 	k8s.io/kubernetes v1.37.3
-	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
+	k8s.io/utils v0.0.0-20261228143213-df350c747765
 	sigs.k8s.io/controller-runtime v0.25.3
 	tags.cncf.io/container-device-interface v1.1.2
 	tags.cncf.io/container-device-interface/specs-go v1.1.1
